@@ -36,8 +36,11 @@ ini_set('display_errors', '0');
  */
 function configureSdk(): void
 {
+    // Load .env when there is one; in Docker the variables come from the environment
     $dotenv = Dotenv::createImmutable(__DIR__);
-    $dotenv->load();
+    $dotenv->safeLoad();
+    // php.ini often leaves $_ENV empty (variables_order without E), so fill it from the real environment too
+    $_ENV += getenv();
 }
 
 function createJWT(): string
@@ -149,16 +152,23 @@ try {
     );
 
     $response = json_decode($rawResponse[0]);
-    
-    // Verify transaction was successful
-    if ($response->status !== 'approved') {
+    if (!is_object($response)) {
+        throw new Exception('No valid response from the payments API');
+    }
+
+    // Verify transaction was successful. A rejected request has an error object
+    // and no status, a declined card has the reason in processor_response
+    if (isset($response->error)) {
+        throw new Exception($response->error->message ?? 'The payments API rejected the request');
+    }
+    if (($response->status ?? null) !== 'approved') {
         http_response_code(400);
         echo json_encode([
             'success' => false,
             'message' => 'Payment processing failed',
             'error' => [
                 'code' => 'PAYMENT_DECLINED',
-                'details' => $response->status
+                'details' => $response->processor_response ?? $response->status ?? null
             ]
         ]);
         exit;

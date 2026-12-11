@@ -42,7 +42,8 @@ import org.json.JSONObject;
 public class ProcessPaymentServlet extends HttpServlet {
 
     private static final long serialVersionUID = 1L;
-    private final Dotenv dotenv = Dotenv.load();
+    // Load .env when there is one; in Docker the variables come from the environment
+    private final Dotenv dotenv = Dotenv.configure().ignoreIfMissing().load();
 
     /**
      * Create JWT for authentication
@@ -216,7 +217,8 @@ public class ProcessPaymentServlet extends HttpServlet {
 
             JSONObject apiResponse = new JSONObject(responseBuilder.toString());
 
-            // Verify transaction was successful
+            // Verify transaction was successful. A rejected request has an error object
+            // and no status, a declined card has the reason in processor_response
             if (!"approved".equals(apiResponse.optString("status"))) {
                 response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
 
@@ -225,8 +227,14 @@ public class ProcessPaymentServlet extends HttpServlet {
                 errorResponse.put("message", "Payment processing failed");
 
                 JSONObject error = new JSONObject();
-                error.put("code", "PAYMENT_DECLINED");
-                error.put("details", apiResponse.optString("status"));
+                JSONObject apiError = apiResponse.optJSONObject("error");
+                if (apiError != null) {
+                    error.put("code", "API_ERROR");
+                    error.put("details", apiError.optString("message"));
+                } else {
+                    error.put("code", "PAYMENT_DECLINED");
+                    error.put("details", apiResponse.optString("processor_response", apiResponse.optString("status")));
+                }
                 errorResponse.put("error", error);
 
                 response.getWriter().write(errorResponse.toString());
